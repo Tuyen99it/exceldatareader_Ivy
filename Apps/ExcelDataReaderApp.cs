@@ -18,50 +18,18 @@ public class ExcelDataReaderApp : ViewBase
         public string Level { get; set; }
     }
 
-    private List<User> ReadUserFromFileDefault(string filePath)
-    {
-        if (string.IsNullOrEmpty(filePath))
-        {
-            Console.WriteLine("Source File direction can not null");
-            return new List<User>();
-        }
-        try
-        {
-            using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            // Create a reader based on the file extension (.csv or other Excel formats)
-            using var reader = string.Equals(System.IO.Path.GetExtension(filePath), ".csv", StringComparison.OrdinalIgnoreCase) ? ExcelReaderFactory.CreateCsvReader(stream) : ExcelReaderFactory.CreateReader(stream);
-            var result = reader.AsDataSet(new ExcelDataSetConfiguration()
-            {
-                ConfigureDataTable = (_) => new ExcelDataTableConfiguration()
-                {
-                    UseHeaderRow = true // Treat the first row as column headers
-                }
-            });
-            // Convert the first DataTable in the DataSet to a List<User>
-            List<User> userList = result?.Tables[0].AsEnumerable().Select(row => new User
-            {
-                ID = row.Field<string>("ID"),
-                Name = row.Field<string>("Name"),
-                Email = row.Field<string>("Email"),
-                PhoneNumber = row.Field<string>("Phone Number"),
-                Address = row.Field<string>("Address"),
-                Gender = row.Field<string>("Gender"),
-                Department = row.Field<string>("Department"),
-                Level = row.Field<string>("Level"),
 
-            }).ToList();
-            if (userList == null)
-            {
-                Console.WriteLine($"There is no file content");
-                return null;
-            }
-            return userList;
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine(ex.Message);
-        }
-        return new List<User>();
+    private (int, List<User>) PaginationValue(int page, int totalItem, List<User> users)
+    {
+        if (users == null || users.Count == 0)
+            return (0, new List<User>());
+        var totalPage = (int)Math.Ceiling((double)users.Count / totalItem);
+        // Ensure page is within valid bounds
+        page = (page >= 1) ? page : 1;
+        page = (page <= totalPage) ? page : totalPage;
+        // Return the total pages and the subset of users for the requested page
+        return (totalPage, users.Skip((page - 1) * totalItem).Take(totalItem).ToList());
+
     }
 
     public override object? Build()
@@ -69,20 +37,25 @@ public class ExcelDataReaderApp : ViewBase
         var FilePath = System.IO.Path.Combine(Directory.GetCurrentDirectory(), "Manpower.csv");
         var filePath = UseState(FilePath);
         var users = UseState(() => new List<User>());
+        var displayUsers = UseState(() => new List<User>());
         var isImport = UseState(false);
         var isDelete = UseState(false);
-
+        var page = UseState(0);
+        var totalPage = UseState(0); ;
 
         Console.WriteLine(filePath.Value);
         var client = UseService<IClientProvider>();
         UseEffect(() =>
         {
+            client.Toast("Come to users change", "Notification");
+            (totalPage.Value, displayUsers.Value) = PaginationValue(page.Value, 20, users.Value);
+        }, users, totalPage, page);
+        UseEffect(() =>
+        {
             if (isImport.Value)
             {
-                Console.WriteLine("Came to import");
                 try
                 {
-                    Console.WriteLine("Came to try");
                     using var stream = new FileStream(filePath.Value, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                     using var reader = string.Equals(System.IO.Path.GetExtension(filePath.Value), ".csv", StringComparison.OrdinalIgnoreCase) ?
                     ExcelReaderFactory.CreateCsvReader(stream) : ExcelReaderFactory.CreateReader(stream);
@@ -93,7 +66,7 @@ public class ExcelDataReaderApp : ViewBase
                             UseHeaderRow = true
                         }
                     });
-                     Console.WriteLine("Came to Convert");
+                    Console.WriteLine("Came to Convert");
                     // update 
                     users.Value = result.Tables[0].AsEnumerable().Select(u => new User
                     {
@@ -108,7 +81,13 @@ public class ExcelDataReaderApp : ViewBase
 
 
                     }).ToList();
+                    (totalPage.Value, displayUsers.Value) = PaginationValue(page.Value, 20, users.Value);
+                    foreach (var item in displayUsers.Value)
+                    {
+                        Console.WriteLine("User: " + item.Name);
+                    }
                     isImport.Set(false);
+                    client.Toast("Import successfull", "Notification");
 
                 }
                 catch (Exception ex)
@@ -117,7 +96,9 @@ public class ExcelDataReaderApp : ViewBase
                 }
             }
 
-        }, isImport, filePath, users);
+
+
+        }, isImport, filePath);
         return Layout.Vertical(
             Layout.Horizontal().Align(Align.Right) |
             Layout.Horizontal(Text.H2("This is the example for Nuget exceldatareader")).Align(Align.Left) |
@@ -127,19 +108,19 @@ public class ExcelDataReaderApp : ViewBase
             })
             | new Button("Delete", _ =>
             {
-
+                isDelete.Set(true);
             }).Destructive()
 
-        );
-        // | Layout.Vertical(
-        //     users?.Value.Count > 0 ?
-        //          new Card(
-        //         Layout.Vertical()
-        //             | users?.Value.ToTable().Width(Size.Full())
-        //             | new Pagination(page.Value, totalPage.Value, newPage => page.Set(newPage.Value))
+        )
+        | Layout.Vertical(
+            displayUsers?.Value.Count > 0 ?
+                 new Card(
+                Layout.Vertical()
+                    | displayUsers?.Value.ToTable().Width(Size.Full())
+           | new Pagination(page.Value, totalPage.Value, newPage => page.Set(newPage.Value))
 
-        //     ).Title("Employee List").Width(Size.Full()) : Text.Label("No employee")
-        //     );
+            ).Title("Employee List").Width(Size.Full()) : Text.Label("No employee")
+            );
     }
 }
 
